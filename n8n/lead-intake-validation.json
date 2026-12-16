@@ -1,0 +1,121 @@
+{
+  "name": "Lead intake with validation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-intake",
+        "authentication": "none",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000001",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-640, 0],
+      "webhookId": "a1000000-0000-4000-8000-0000000000a1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const headers = $input.first().headers || {};\nconst body = $input.first().json.body || {};\nconst errors = [];\n\nif (!$env.INTAKE_API_KEY || headers['x-api-key'] !== $env.INTAKE_API_KEY) {\n  return [{ json: { valid: false, errors: ['unauthorised'], lead: null } }];\n}\n\nconst email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';\nif (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) errors.push('email');\n\nconst name = typeof body.name === 'string' ? body.name.trim() : '';\nif (name.length < 2 || name.length > 120) errors.push('name');\n\nconst message = typeof body.message === 'string' ? body.message.trim() : '';\nif (message.length < 10 || message.length > 2000) errors.push('message');\n\nconst language = ['en', 'fr', 'ar'].includes(body.language) ? body.language : 'en';\n\nreturn [{\n  json: {\n    valid: errors.length === 0,\n    errors,\n    lead: { name, email, message, language, source: 'website' }\n  }\n}];"
+      },
+      "id": "a1000000-0000-4000-8000-000000000002",
+      "name": "Validate lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-416, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "b1000000-0000-4000-8000-000000000001",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000003",
+      "name": "Is valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-192, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CRM_API_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.lead) }}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "a1000000-0000-4000-8000-000000000004",
+      "name": "Create CRM record",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [32, -96]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NOTIFY_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: 'New lead (' + $('Validate lead').item.json.lead.language + '): ' + $('Validate lead').item.json.lead.name + ' - ' + $('Validate lead').item.json.lead.email }) }}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "a1000000-0000-4000-8000-000000000005",
+      "name": "Notify team",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [256, -96]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'accepted' } }}",
+        "options": { "responseCode": 201 }
+      },
+      "id": "a1000000-0000-4000-8000-000000000006",
+      "name": "Respond accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [480, -96]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'rejected', errors: $json.errors } }}",
+        "options": { "responseCode": 400 }
+      },
+      "id": "a1000000-0000-4000-8000-000000000007",
+      "name": "Respond rejected",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [32, 128]
+    }
+  ],
+  "connections": {
+    "Webhook": { "main": [[{ "node": "Validate lead", "type": "main", "index": 0 }]] },
+    "Validate lead": { "main": [[{ "node": "Is valid?", "type": "main", "index": 0 }]] },
+    "Is valid?": {
+      "main": [
+        [{ "node": "Create CRM record", "type": "main", "index": 0 }],
+        [{ "node": "Respond rejected", "type": "main", "index": 0 }]
+      ]
+    },
+    "Create CRM record": { "main": [[{ "node": "Notify team", "type": "main", "index": 0 }]] },
+    "Notify team": { "main": [[{ "node": "Respond accepted", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {},
+  "settings": { "executionOrder": "v1" },
+  "tags": []
+}

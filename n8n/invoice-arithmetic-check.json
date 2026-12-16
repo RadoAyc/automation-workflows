@@ -1,0 +1,121 @@
+{
+  "name": "Supplier invoice arithmetic check",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "invoice-check",
+        "authentication": "none",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "c1000000-0000-4000-8000-000000000001",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-640, 0],
+      "webhookId": "c1000000-0000-4000-8000-0000000000c1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const inv = $input.first().json.body || {};\nconst issues = [];\n// Work in integer cents so that rounding never hides a difference.\nconst toCents = (v) => {\n  const n = Number(v);\n  return Number.isFinite(n) ? Math.round(n * 100) : null;\n};\n\nconst lines = Array.isArray(inv.lines) ? inv.lines : [];\nif (lines.length === 0) issues.push('no lines');\n\nlet sum = 0;\nlines.forEach((line, i) => {\n  const qty = Number(line.qty);\n  const unit = toCents(line.unit_price);\n  const lineTotal = toCents(line.line_total);\n  if (!Number.isFinite(qty) || qty <= 0 || unit === null || lineTotal === null) {\n    issues.push(`line ${i + 1}: missing or invalid values`);\n    return;\n  }\n  if (Math.round(qty * unit) !== lineTotal) {\n    issues.push(`line ${i + 1}: quantity x unit price does not equal line total`);\n  }\n  sum += lineTotal;\n});\n\nconst total = toCents(inv.total);\nif (total === null) {\n  issues.push('total missing');\n} else if (sum !== total) {\n  issues.push('lines do not add up to the total');\n}\n\nreturn [{\n  json: {\n    supplier: inv.supplier || null,\n    date: inv.date || null,\n    needs_review: issues.length > 0,\n    issues,\n    invoice: inv\n  }\n}];"
+      },
+      "id": "c1000000-0000-4000-8000-000000000002",
+      "name": "Check arithmetic",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-416, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "d1000000-0000-4000-8000-000000000001",
+              "leftValue": "={{ $json.needs_review }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c1000000-0000-4000-8000-000000000003",
+      "name": "Needs review?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-192, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.REVIEW_QUEUE_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ issues: $json.issues, invoice: $json.invoice }) }}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "c1000000-0000-4000-8000-000000000004",
+      "name": "Queue for human review",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [32, -96]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ERP_API_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.invoice) }}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "c1000000-0000-4000-8000-000000000005",
+      "name": "Post to ERP",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [32, 96]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'review', issues: $('Check arithmetic').item.json.issues } }}",
+        "options": { "responseCode": 202 }
+      },
+      "id": "c1000000-0000-4000-8000-000000000006",
+      "name": "Respond review",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [256, -96]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'posted' } }}",
+        "options": { "responseCode": 201 }
+      },
+      "id": "c1000000-0000-4000-8000-000000000007",
+      "name": "Respond posted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [256, 96]
+    }
+  ],
+  "connections": {
+    "Webhook": { "main": [[{ "node": "Check arithmetic", "type": "main", "index": 0 }]] },
+    "Check arithmetic": { "main": [[{ "node": "Needs review?", "type": "main", "index": 0 }]] },
+    "Needs review?": {
+      "main": [
+        [{ "node": "Queue for human review", "type": "main", "index": 0 }],
+        [{ "node": "Post to ERP", "type": "main", "index": 0 }]
+      ]
+    },
+    "Queue for human review": { "main": [[{ "node": "Respond review", "type": "main", "index": 0 }]] },
+    "Post to ERP": { "main": [[{ "node": "Respond posted", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {},
+  "settings": { "executionOrder": "v1" },
+  "tags": []
+}

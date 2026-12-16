@@ -1,0 +1,76 @@
+{
+  "name": "Scheduled news digest with summary",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "days", "daysInterval": 1, "triggerAtHour": 8 }]
+        }
+      },
+      "id": "e1000000-0000-4000-8000-000000000001",
+      "name": "Every morning",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [-640, 0]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.NEWS_FEED_URL }}"
+      },
+      "id": "e1000000-0000-4000-8000-000000000002",
+      "name": "Read feed",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [-416, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Keep items from the last 24 hours, drop duplicates by link, and cap the list.\nconst cutoff = Date.now() - 24 * 60 * 60 * 1000;\nconst seen = new Set();\nconst out = [];\n\nfor (const item of $input.all()) {\n  const j = item.json;\n  const link = j.link || j.guid;\n  if (!link || seen.has(link)) continue;\n  const t = Date.parse(j.pubDate || j.isoDate || '');\n  if (Number.isNaN(t) || t < cutoff) continue;\n  seen.add(link);\n  out.push({ json: { title: String(j.title || '').trim(), link, published: new Date(t).toISOString() } });\n  if (out.length >= 10) break;\n}\n\nreturn out;"
+      },
+      "id": "e1000000-0000-4000-8000-000000000003",
+      "name": "Recent and unique",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-192, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LLM_ENDPOINT }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.LLM_MODEL, instructions: 'Summarise these headlines in three English bullet points. Use only the headlines given. Do not add facts.', items: $('Recent and unique').all().map(i => i.json) }) }}",
+        "options": { "timeout": 60000 }
+      },
+      "id": "e1000000-0000-4000-8000-000000000004",
+      "name": "Summarise",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [32, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NOTIFY_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: String($json.summary || $json.text || '') }) }}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "e1000000-0000-4000-8000-000000000005",
+      "name": "Send digest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [256, 0]
+    }
+  ],
+  "connections": {
+    "Every morning": { "main": [[{ "node": "Read feed", "type": "main", "index": 0 }]] },
+    "Read feed": { "main": [[{ "node": "Recent and unique", "type": "main", "index": 0 }]] },
+    "Recent and unique": { "main": [[{ "node": "Summarise", "type": "main", "index": 0 }]] },
+    "Summarise": { "main": [[{ "node": "Send digest", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {},
+  "settings": { "executionOrder": "v1" },
+  "tags": []
+}
